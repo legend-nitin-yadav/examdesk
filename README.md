@@ -12,4 +12,4 @@ Import the GitHub repository on branch main. Use the repository root and the che
 
 Use the dashboard CSV template to create a test, publish it and enter the code at /student in another browser. Check the saved result and exports. Data is stored in Netlify Blobs. The server enforces deadlines and counts expired attempts when results are read.
 
-This version supports one teacher and small classes. Reports load all attempts and shorten long lines. Run a live smoke test, review privacy and retention, and add rate limits before using real student data.
+The original teacher manages accounts at `/admin`. Added teachers sign in at `/teacher/login` and only see their own exams. Pause or removal revokes sessions and blocks new attempts while existing students can finish. Removing an account retains its exams and results without reassigning them. Reports load all attempts and shorten long lines. Run a live smoke test, review privacy and retention, and add rate limits before using real student data.

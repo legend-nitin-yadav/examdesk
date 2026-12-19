@@ -70,3 +70,51 @@ assert.equal(
   "PNG",
 );
 console.log("Exam flow passed");
+
+cookie = "";
+await call("admin/teachers", undefined, 401);
+const staff = { email: "staff@example.org", password: randomUUID() };
+cookie = teacher;
+const add = () => call("admin/teachers", { action: "add", ...staff });
+const roster = await add();
+assert.ok(!JSON.stringify(roster).includes("digest"));
+const change = (action) =>
+  call("admin/teachers", { action, id: roster.teachers[0].id });
+await call("admin-login", staff, 401);
+await call("login", staff);
+const old = cookie;
+await call("admin/teachers", undefined, 403);
+await call("admin/teachers", { action: "add", ...staff }, 403);
+assert.equal((await call("tests")).tests.length, 0);
+await call(path + "/results", undefined, 404);
+const other = await call("tests", {
+  questions,
+  title: "Staff",
+  subject: "Maths",
+  duration: 30,
+  correct_marks: 1,
+  incorrect_marks: 0,
+});
+cookie = teacher;
+await call("tests/" + other.id, undefined, 404);
+await change("pause");
+cookie = old;
+await call("tests", undefined, 401);
+await call("login", staff, 403);
+cookie = teacher;
+await change("resume");
+cookie = old;
+await call("tests", undefined, 401);
+await call("login", staff);
+assert.equal((await call("tests")).tests.length, 1);
+const resumed = cookie;
+cookie = teacher;
+await change("remove");
+cookie = resumed;
+await call("tests", undefined, 401);
+await call("login", staff, 401);
+cookie = teacher;
+await add();
+await call("login", staff);
+assert.equal((await call("tests")).tests.length, 0);
+console.log("Teacher isolation and access controls passed");

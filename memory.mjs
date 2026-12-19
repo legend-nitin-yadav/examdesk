@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 const map = new Map(),
   db = {
+    async delete(k) { map.delete(k); },
     async get(k) {
       return structuredClone(map.get(k)?.data);
     },

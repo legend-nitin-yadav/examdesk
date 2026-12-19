@@ -5,6 +5,7 @@
   try {
     if (route.startsWith("/exam/")) return await examination(route.split("/").at(-1));
     const session = await api("/api/session");
+    if (route === "/admin") return await adminPage(session);
     if (route === "/student") return studentEntry(session);
     if (route === "/" || route === "/setup" || route.startsWith("/teacher")) return await teacherPage(session, route);
     throw new ApiError("This page could not be found.",404,{});

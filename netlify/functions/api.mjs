@@ -110,6 +110,14 @@ export async function run(req, db) {
         test?.status === "active" && test.code === code,
         "Check the code or ask your teacher to open the test.",
       );
+      if (test.teacherId && test.teacherId !== "owner") {
+        const accounts = await get("directory");
+        check(
+          accounts?.some((a) => a.id === test.teacherId && a.active),
+          "This exam is unavailable.",
+          403,
+        );
+      }
       const student_id = clean(d.student_id, 64),
         key = tid + "-" + hash(student_id.toLowerCase()),
         secret = token();
@@ -183,48 +191,130 @@ export async function run(req, db) {
     const user = await get("teacher"),
       sid = cookie("teacher"),
       session = sid && (await get("sessions/" + hash(sid)));
-    const teacher = session?.expires > now ? { email: user.email } : null;
+
+    // Pre-directory sessions and exams belong to the original teacher.
+    const teacherId = session?.teacherId ?? "owner";
+    const owner = teacherId === "owner";
+    const member =
+      session && !owner
+        ? (await get("directory"))?.find((a) => a.id === teacherId)
+        : null;
+    const valid = owner
+      ? !!user
+      : member?.active && member.version === session.version;
+    const teacher =
+      session?.expires > now && valid
+        ? { email: owner ? user.email : member.email, admin: owner }
+        : null;
     if (area === "session") return json({ teacher, setup_required: !user });
     if (post && area === "logout") {
       if (sid) await db.delete("sessions/" + hash(sid));
       return issue("teacher", "", 0);
     }
-    if (post && ["setup", "login"].includes(area)) {
+    function credentials(email, password) {
+      check(password.length >= 12, "Use at least 12 characters.");
+      const salt = token();
+      return {
+        email,
+        salt,
+        digest: scryptSync(password, salt, 64).toString("hex"),
+      };
+    }
+    if (post && ["setup", "login", "admin-login"].includes(area)) {
       const email = clean(d.email, 254).toLowerCase(),
         password = clean(d.password, 256);
+      let loginId = "owner",
+        version = 0;
       if (area === "setup") {
         check(
           !user && process.env.SETUP_CODE && process.env.SETUP_CODE === d.code,
           "Setup unavailable or incorrect code.",
           403,
         );
-        check(password.length >= 12, "Use at least 12 characters.");
-        const salt = token();
-        await put(
-          "teacher",
-          {
-            email,
-            salt,
-            digest: scryptSync(password, salt, 64).toString("hex"),
-          },
-          { onlyIfNew: true },
-        );
-      } else
+        await put("teacher", credentials(email, password), { onlyIfNew: true });
+      } else {
+        const account =
+          user?.email === email
+            ? user
+            : area === "login"
+              ? (await get("directory"))?.find((a) => a.email === email)
+              : null;
+        const digest = scryptSync(password, account?.salt || "missing", 64);
         check(
-          user &&
-            timingSafeEqual(
-              scryptSync(password, user.salt, 64),
-              Buffer.from(user.digest, "hex"),
-            ) &&
-            email === user.email,
+          account &&
+            timingSafeEqual(digest, Buffer.from(account.digest, "hex")),
           "Incorrect email or password.",
           401,
         );
+        if (account !== user) {
+          check(
+            account.active,
+            "Access paused. Contact your administrator.",
+            403,
+          );
+          loginId = account.id;
+          version = account.version;
+        }
+      }
       const s = token();
-      await put("sessions/" + hash(s), { expires: now + 43200 });
+      await put("sessions/" + hash(s), {
+        expires: now + 43200,
+        teacherId: loginId,
+        version,
+      });
       return issue("teacher", s, 43200);
     }
     check(teacher, "Sign in first", 401);
+    if (area === "admin") {
+      check(owner, "Administrator access required.", 403);
+      check(id === "teachers");
+      const record = await db.getWithMetadata("directory", { type: "json" });
+      const accounts = record?.data ?? [];
+      if (post) {
+        if (d.action === "add") {
+          const email = clean(d.email, 254).toLowerCase();
+          check(
+            /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+            "Enter a valid email address.",
+          );
+          check(
+            email !== user.email && !accounts.some((a) => a.email === email),
+            "That email is already registered.",
+            409,
+          );
+          accounts.push({
+            ...credentials(email, clean(d.password, 256)),
+            id: token(),
+            active: true,
+            version: 1,
+            created: now,
+          });
+        } else {
+          const index = accounts.findIndex((a) => a.id === d.id);
+          check(index >= 0, "Teacher not found.", 404);
+          if (d.action === "remove") accounts.splice(index, 1);
+          else {
+            check(["pause", "resume"].includes(d.action));
+            accounts[index].active = d.action === "resume";
+            accounts[index].version++;
+          }
+        }
+        await put(
+          "directory",
+          accounts,
+          record ? { onlyIfMatch: record.etag } : { onlyIfNew: true },
+        );
+      }
+      return json({
+        teachers: accounts.map(({ id, email, active, created }) => ({
+          id,
+          email,
+          active,
+          created,
+        })),
+      });
+    }
+    const owns = (t) => t && (t.teacherId ?? "owner") === teacherId;
     check(area === "tests");
     if (post && id === "preview") {
       let csv = Buffer.from(d.csv, "base64");
@@ -250,6 +340,7 @@ export async function run(req, db) {
       return json({
         tests: await Promise.all(
           (await list("tests/"))
+            .filter(owns)
             .sort((a, b) => b.id - a.id)
             .map(async (t) => ({
               ...summary(t),
@@ -261,7 +352,7 @@ export async function run(req, db) {
     const key = "tests/" + (id || Date.now()),
       rec = id && (await db.getWithMetadata(key, { type: "json" })),
       t = rec?.data;
-    if (id) check(t, "Test not found", 404);
+    if (id) check(owns(t), "Test not found", 404);
     if ((!id && post) || (patch && t?.status === "draft")) {
       const paper = questions(d.questions),
         correct_marks = +d.correct_marks,
@@ -276,6 +367,7 @@ export async function run(req, db) {
           d.duration <= 600,
       );
       const test = {
+        teacherId,
         id: Number(key.slice(6)),
         created_at: t?.created_at || now,
         status: "draft",
