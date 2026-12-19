@@ -172,6 +172,93 @@ function questionPreview(questions) {
   </details>`).join("")}</div>`;
 }
 
+function buildCsvPrompt({subject,topic,count,level,difficulty,notes}) {
+  return `Create an original multiple-choice test for ExamDesk using these settings.
+
+Subject: ${subject.trim() || "[enter subject]"}
+Topic or topics: ${topic.trim() || "[enter topic]"}
+Number of questions: ${count || "[1–500]"}
+Class or exam: ${level.trim() || "General"}
+Difficulty: ${difficulty}
+Additional instructions: ${notes.trim() || "Use English and cover the topics evenly."}
+
+Provide a downloadable UTF-8 file named questions.csv. If you cannot create files, return only the raw CSV text without Markdown fences, commentary, headings or a table.
+
+Use this exact first line:
+subject,topic,question,option_a,option_b,option_c,option_d,correct_option
+
+Include exactly the requested number of data rows (1–500), one question per line. Keep the whole file under 4 MB.
+Use exactly eight comma-separated fields in this order. Repeat the subject and give one relevant topic on each row. Every field must be nonempty and at most 5,000 characters.
+Wrap each of the first seven fields in double quotes. Keep commas inside quotes. Escape each double quote within a field by doubling it. Do not put line breaks inside fields.
+Write clear, unique questions with four distinct, plausible choices and exactly one correct answer. Omit numbering, option labels, explanations, marks and extra columns. Vary the correct answer position.
+The last field must be a single uppercase letter A, B, C or D corresponding to option_a, option_b, option_c or option_d.
+
+Example of formatting only (exclude this example from the output):
+"Mathematics","Addition","What is 1,000 plus 25?","1,015","1,025","1,035","1,250",B
+
+Before returning the CSV, verify every answer, the header, the row count and the eight fields per row. Correct any errors silently.`;
+}
+
+function bindCsvTools(form, upload) {
+  const settings = {topic:"", count:"10", level:"", difficulty:"Mixed", notes:""};
+  $("#ai-prompt").onclick = () => {
+    const subject = form.elements.subject.value;
+    popup("Create questions with AI", `
+      <p>Customize the prompt, copy it into your AI tool, then upload the file or paste the CSV here. Review the answers before publishing.</p>
+      <form id="prompt-fields" class="prompt-fields">
+        <label class="field">Subject<input name="subject" maxlength="100" placeholder="e.g. Biology"></label>
+        <label class="field">Topic or topics<input name="topic" placeholder="e.g. Plant hormones"></label>
+        <label class="field">Questions<input type="number" name="count" min="1" max="500" required></label>
+        <label class="field">Difficulty<select name="difficulty"><option>Mixed</option><option>Easy</option><option>Moderate</option><option>Hard</option></select></label>
+        <label class="field">Class or exam<input name="level" placeholder="e.g. Class 12 or CUET"></label>
+        <label class="field">Additional instructions<input name="notes" placeholder="e.g. Write in Hindi"></label>
+      </form>
+      <label class="field">Master prompt<textarea id="prompt-text" class="csv-text" readonly rows="7"></textarea></label>
+      <div role="status" id="copy-status"></div>`,
+      button("Close","","secondary","data-dismiss") + button("Copy master prompt","copy","primary",'id="copy-prompt"'), "wide-modal");
+    const fields = $("#prompt-fields");
+    const preview = $("#prompt-text");
+    settings.subject = (subject === "__custom" ? form.elements.custom.value : subject) || settings.subject || "";
+    for (const [key,value] of Object.entries(settings)) fields.elements[key].value = value;
+    function refresh() {
+      Object.assign(settings,Object.fromEntries(new FormData(fields)));
+      preview.value = buildCsvPrompt(settings);
+      $("#copy-status").textContent = "";
+    }
+    refresh();
+    fields.oninput = refresh;
+    fields.onsubmit = event => event.preventDefault();
+    $("#copy-prompt").onclick = async () => {
+      if (!fields.reportValidity()) return;
+      refresh();
+      const status = $("#copy-status");
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        status.textContent = "Copied. Paste into your AI tool and fill in any bracketed fields.";
+      } catch {
+        preview.focus();
+        preview.select();
+        status.textContent = "Prompt selected. Use your device’s Copy command.";
+      }
+    };
+  };
+  let pasted = "";
+  $("#paste-csv").onclick = () => {
+    const dialog = popup("Paste CSV", `<label class="field">Include the header and all question rows<textarea id="csv-text" class="csv-text" rows="10" placeholder="subject,topic,question,option_a,…"></textarea></label><p>This replaces the current question paper after validation.</p>`,
+      button("Cancel","","secondary","data-dismiss") + button("Preview questions","file","primary",'id="import-text"'), "wide-modal");
+    const input = $("#csv-text");
+    input.value = pasted;
+    input.oninput = () => { pasted = input.value; };
+    input.focus();
+    $("#import-text").onclick = () => {
+      const csv = input.value.trim().replace(/^```(?:csv)?\s*\n/i,"").replace(/\n```$/,"");
+      if (!csv) return setMessage($("#modal-error"),"Paste your CSV first.");
+      dialog.close();
+      upload(new File([csv],"questions.csv",{type:"text/csv"}));
+    };
+  };
+}
+
 function editor(teacher, current = null) {
   const test = current?.test;
   const draft = Boolean(test);
@@ -196,6 +283,9 @@ function editor(teacher, current = null) {
           </section>
         </div>
         <section class="panel form-panel questions-panel"><div class="panel-heading"><div><h2>Question paper</h2><p>Upload a UTF-8 CSV with up to 500 questions and a 4 MB size limit.</p></div>${link("/api/template", "CSV template", "download")}</div>
+          <div class="ai-tools"><div><strong>Create questions with AI</strong><p>Copy a master prompt for any AI model, then import its CSV.</p></div>
+            <div>${button("AI master prompt","copy","primary",'id="ai-prompt"')}${button("Paste CSV","file","secondary",'id="paste-csv"')}</div>
+          </div>
           <input type="file" id="csv" accept=".csv,text/csv" class="sr-only" aria-label="Question CSV">
           <div class="drop-zone" id="drop">${squareIcon("sky","upload")}<strong>Drag and drop your CSV here</strong><span>or</span>${button("Browse files", "", "secondary", 'id="browse"')}</div>
           <div id="upload-state" aria-live="polite"></div><div id="question-preview"></div>
@@ -250,6 +340,7 @@ function editor(teacher, current = null) {
       updatePreview();
     }
   }
+  bindCsvTools(form, upload);
   $("#browse").addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", () => upload(fileInput.files[0]));
   const drop = $("#drop");
