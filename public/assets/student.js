@@ -180,7 +180,9 @@ async function examination(id) {
     $("#clear-response").disabled = locked || !response?.answer;
     $("#previous").disabled = locked || position <= 1;
     $("#next").disabled = locked || position >= questions.length;
-    $("#save-next").innerHTML = icon("check") + (position >= questions.length ? "Save response" : "Save &amp; next");
+    $("#save-next").innerHTML = position === questions.length
+      ? icon("send") + "Save &amp; submit"
+      : icon("check") + "Save &amp; next";
     $("#save-next").disabled = locked;
     $("#open-submit").disabled = locked;
     const totals = {answered:0,unanswered:0,unseen:0,review:0,both:0};
@@ -286,7 +288,7 @@ async function examination(id) {
     body.hidden = !body.hidden;
     $("#palette-toggle").setAttribute("aria-expanded", String(!body.hidden));
   });
-  for (const [selector,offset] of [["#previous",-1],["#next",1],["#save-next",1]]) {
+  for (const [selector,offset] of [["#previous",-1],["#next",1]]) {
     $(selector).addEventListener("click", () => goTo(Math.min(questions.length, projected().position + offset)));
   }
   $("#mark-review").addEventListener("click", () => {
@@ -294,7 +296,13 @@ async function examination(id) {
     enqueue("review",position,{review:!responses.get(position)?.review});
   });
   $("#clear-response").addEventListener("click", () => enqueue("clear",projected().position));
-  $("#open-submit").addEventListener("click", () => {
+  $("#save-next").addEventListener("click", () => {
+    const {position} = projected();
+    if (position === questions.length) return openSubmit();
+    goTo(position + 1);
+  });
+  $("#open-submit").addEventListener("click", openSubmit);
+  function openSubmit() {
     const {responses} = projected();
     const answered = [...responses.values()].filter(response => response.answer).length;
     const marked = [...responses.values()].filter(response => response.review).length;
@@ -303,7 +311,7 @@ async function examination(id) {
       <div class="detail-grid submit-summary"><div><span>Answered</span><strong>${answered}</strong></div><div><span>Unanswered</span><strong>${questions.length - answered}</strong></div><div><span>For review</span><strong>${marked}</strong></div></div>`,
       `${button("Keep working","","secondary","data-dismiss")}${button("Submit exam","send","primary",'id="confirm-submit"')}`);
     $("#confirm-submit",dialog).addEventListener("click", () => submit());
-  });
+  }
   window.addEventListener("online", () => { drain(); tick(); });
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
   document.addEventListener("visibilitychange", async () => {
