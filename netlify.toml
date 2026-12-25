@@ -6,27 +6,27 @@ node_bundler = "esbuild"
 external_node_modules = ["@resvg/resvg-js"]
 [[redirects]]
 from = "/student"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[redirects]]
 from = "/setup"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[redirects]]
 from = "/teacher"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[redirects]]
 from = "/teacher/*"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[redirects]]
 from = "/exam/*"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[redirects]]
 from = "/admin"
-to = "/index.html"
+to = "/app.html"
 status = 200
 [[headers]]
 for = "/*"
@@ -34,4 +34,4 @@ for = "/*"
 Referrer-Policy = "no-referrer"
 X-Content-Type-Options = "nosniff"
 X-Frame-Options = "DENY"
-Content-Security-Policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+Content-Security-Policy = "default-src 'self'; script-src 'self' https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
