@@ -421,42 +421,138 @@ function topicTable(topics, individual = false) {
   if (!topics.length) return empty("chart","No topic data yet","Topic performance will appear after the first submission.");
   return `<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Subject / topic</th><th scope="col">Correct</th><th scope="col">Incorrect</th><th scope="col">Blank</th><th scope="col">${individual ? "Marks" : "Accuracy"}</th></tr></thead>
     <tbody>${topics.map(row => `<tr><td><strong>${esc(row.topic)}</strong><small class="cell-subtitle">${esc(row.subject)}</small></td><td>${number(row.correct)}</td><td>${number(row.incorrect)}</td><td>${number(row.blank)}</td>
-      <td>${individual ? markDisplay(row.score) : `<span class="accuracy"><progress value="${row.accuracy}" max="100"></progress><span>${row.accuracy}%</span></span>`}</td></tr>`).join("")}</tbody></table></div>`;
+      <td>${individual ? number(row.score) : `<span class="accuracy"><progress value="${row.accuracy}" max="100"></progress><span>${row.accuracy}%</span></span>`}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function submissionResponses(responses) {
   return `<div class="table-wrap"><table class="data-table"><thead><tr><th scope="col">Question</th><th scope="col">Response</th><th scope="col">Correct option</th><th scope="col">Marks</th></tr></thead>
-    <tbody>${responses.map(row => `<tr><td><strong>${row.position}.</strong> ${esc(row.question)}</td><td>${row.answer || "Blank"}</td><td>${row.correct_option}</td><td>${markDisplay(row.score)}</td></tr>`).join("")}</tbody></table></div>`;
+    <tbody>${responses.map(row => `<tr><td><strong>${row.position}.</strong> ${esc(row.question)}</td><td>${row.answer || "Blank"}</td><td>${row.correct_option}</td><td>${number(row.score)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function exportsFor(root) {
-  return `${link(root + "/pdf","PDF","download")}${link(root + "/png","PNG","download")}`;
+  return ["PDF","PNG"].map(format => link(`${root}/${format.toLowerCase()}`, `Download ${format}`, "download")).join("");
+}
+
+function bindReportSharing(dialog, root) {
+  if (!navigator.share || !navigator.canShare) return;
+  const footer = $(".modal-actions",dialog);
+  for (const format of ["PDF","PNG"]) {
+    footer.insertAdjacentHTML("beforeend",button(`Share ${format}`,"send","secondary"));
+    const control = footer.lastElementChild;
+    let file;
+    control.addEventListener("click",async () => {
+      control.disabled = true;
+      try {
+        if (!file) {
+          const extension = format.toLowerCase();
+          const response = await fetch(`${root}/${extension}`);
+          if (!response.ok) throw new Error("Could not prepare the report.");
+          file = new File([await response.blob()],`examdesk-results.${extension}`,{
+            type: format === "PDF" ? "application/pdf" : "image/png",
+          });
+        }
+        if (!navigator.canShare({files:[file]})) {
+          setMessage($("#modal-error",dialog),`File sharing is unavailable here. Use Download ${format}.`);
+          return;
+        }
+        if (navigator.userActivation && !navigator.userActivation.isActive) {
+          setMessage($("#modal-error",dialog),`${format} is ready. Tap Share ${format} again.`,"info");
+          return;
+        }
+        setMessage($("#modal-error",dialog),"");
+        await navigator.share({files:[file]});
+      } catch (error) {
+        if (error.name !== "AbortError") setMessage($("#modal-error",dialog),`The share sheet could not open. Use Download ${format}.`);
+      } finally {
+        control.disabled = false;
+      }
+    });
+  }
+}
+
+function resultPercent(score, maximum) {
+  return maximum > 0 ? 100 * score / maximum : 0;
 }
 
 function resultsPage(teacher, result) {
   const {test, students, topics} = result;
   const root = `/api/tests/${test.id}`;
-  const scores = [["Submissions", number(students.length), "sky", "users"], ["Average score", `${markDisplay(result.average)} / ${number(test.max_marks)}`, "mint", "chart"], ["Highest score", `${markDisplay(result.highest)} / ${number(test.max_marks)}`, "violet", "circleCheck"]];
+  const maximum = test.max_marks;
+  const passed = student => student.score >= result.pass_mark;
+  const passCount = students.filter(passed).length;
+  const top = students.slice(0, 3);
+  const score = value => `${number(value)} / ${number(maximum)}`;
+  const percent = value => `${number(resultPercent(value,maximum))}%`;
+  const stats = [
+    ["Candidates", number(students.length), "users", "Submitted attempts"],
+    ["Top score", students.length ? score(result.highest) : "—", "circleCheck", top[0]?.student_name || ""],
+    ["Class average", students.length ? score(result.average) : "—", "chart", `Pass mark ${number(result.pass_mark)}`],
+    ["Pass rate", students.length ? `${number(100 * passCount / students.length)}%` : "—", "active", `${passCount} of ${students.length} passed`],
+  ];
+  const filters = [["all","All"],["passed",`Passed (${passCount})`],["failed",`Below pass (${students.length - passCount})`]];
   workspace(teacher, "results", "Exam results",
-    `${pageHeading(esc(test.title), `${esc(test.subject)} · Class results`, exportsFor(root + "/exports"), backLink("/teacher/results","All results"))}
-      <section class="stats result-stats" aria-label="Result summary">${scores.map(([label,value,tone,glyph]) => `<div class="stat panel">${squareIcon(tone,glyph)}<span><span class="stat-label">${label}</span><strong>${value}</strong></span></div>`).join("")}</section>
-      <section class="panel result-panel"><div class="panel-top"><div><h2>Student rankings</h2><p>Select a student to view their report.</p></div></div>
-        ${students.length ? `<div class="table-wrap"><table class="data-table">
-        <thead><tr><th scope="col">Rank</th><th scope="col">Student name</th><th scope="col">Student ID</th><th scope="col">Score</th><th scope="col">Submitted</th><th scope="col" class="actions-cell"><span class="sr-only">Actions</span></th></tr></thead>
-        <tbody>${students.map(row => `<tr><td><b>#${row.rank}</b></td><td><button data-student="${row.id}" class="link-button">${esc(row.student_name)}</button></td><td>${esc(row.student_id)}</td><td><strong>${markDisplay(row.score)}</strong> / ${number(test.max_marks)}</td>
-          <td>${localTime(row.submitted_at)}${row.submission_reason === "timeout" ? '<small class="cell-subtitle">Time expired</small>' : ""}</td><td class="actions-cell">${button("","right","icon-btn",`data-student="${row.id}" aria-label="View report for ${esc(row.student_name)}"`)}</td></tr>`).join("")}</tbody>
-        </table></div>` : empty("users","No submissions yet","Results are available here as soon as students submit.")}</section>
-      <section class="panel result-panel"><div class="panel-top"><div><h2>Class topic performance</h2><p>Accuracy includes unanswered questions.</p></div></div>${topicTable(topics)}</section>`, "Results");
+    `<div class="results-layout">
+      ${pageHeading("Exam results", `${esc(test.title)} · ${esc(test.subject)}`, button("Share results","send","primary",'id="share-results"'), backLink("/teacher/results","All results"))}
+      <section class="results-metrics" aria-label="Result summary">${stats.map(([label,value,glyph,note]) => `<article class="panel result-metric"><span>${icon(glyph)}${label}</span><strong>${value}</strong><small>${esc(note)}</small></article>`).join("")}</section>
+      ${top.length ? `<section class="results-podium" aria-label="Top three candidates">${top.map(student => `<button type="button" class="panel podium-card podium-${student.rank}" data-student="${esc(student.id)}"><span class="result-rank">#${student.rank}</span><strong>${esc(student.student_name)}</strong><small>ID ${esc(student.student_id)}</small><b>${score(student.score)}</b><small>${percent(student.score)}</small></button>`).join("")}</section>` : ""}
+      <section class="result-panel results-leaderboard">
+        <label class="search result-search">${icon("search")}<input id="result-search" type="search" placeholder="Search by student name or ID" aria-label="Search by student name or ID"></label>
+        <div class="tabs result-filters" aria-label="Filter leaderboard">${filters.map(([value,label]) => `<button type="button" data-result-filter="${value}" aria-pressed="${value === "all"}" class="${value === "all" ? "chosen" : ""}">${label}</button>`).join("")}</div>
+        <div class="result-list-head"><h2 id="result-count" aria-live="polite">Leaderboard (${students.length})</h2><span>Rank ↑</span></div>
+        <div class="result-list">${students.map(student => `
+          <button type="button" data-student="${esc(student.id)}" class="panel result-row ${passed(student) ? "result-passed" : "result-below"}">
+            <span class="result-rank">#${student.rank}</span>
+            <span class="result-person"><strong>${esc(student.student_name)}</strong><small>ID ${esc(student.student_id)}</small></span>
+            <span class="result-score"><strong>${score(student.score)}</strong> <small>${percent(student.score)}</small>
+            <progress aria-label="Percentage of maximum marks" value="${Math.max(0,Math.min(100,resultPercent(student.score,maximum)))}" max="100"></progress></span>
+            <span class="result-status">${passed(student) ? "Pass" : "Below pass"}</span>
+          </button>`).join("")}</div>
+        <p class="panel result-empty" id="result-empty" ${students.length ? "hidden" : ""}>${students.length ? "No matching candidates." : "No submissions yet."}</p>
+      </section>
+      <section class="panel result-panel"><div class="panel-top"><div><h2>Class topic performance</h2><p>Accuracy includes unanswered questions.</p></div></div>${topicTable(topics)}</section>
+    </div>`, "Results");
+  let filter = "all";
+  const search = $("#result-search");
+  const filterButtons = $$("[data-result-filter]");
+  const rows = $$(".result-row");
+  function filterResults() {
+    const query = search.value.trim().toLowerCase();
+    let matches = 0;
+    rows.forEach((row,index) => {
+      const student = students[index];
+      const matchesStatus = filter === "all" || (filter === "passed") === passed(student);
+      row.hidden = !matchesStatus || ![student.student_name,student.student_id].some(value => String(value).toLowerCase().includes(query));
+      if (!row.hidden) matches += 1;
+    });
+    $("#result-count").textContent = `Leaderboard (${matches})`;
+    $("#result-empty").hidden = matches > 0;
+  }
+  search.addEventListener("input", filterResults);
+  filterButtons.forEach(control => control.addEventListener("click", () => {
+    filter = control.dataset.resultFilter;
+    filterButtons.forEach(item => {
+      item.setAttribute("aria-pressed", String(item === control));
+      item.classList.toggle("chosen",item === control);
+    });
+    filterResults();
+  }));
+  $("#share-results").addEventListener("click", () => {
+    const location = root + "/exports";
+    const dialog = popup("Share class results", "<p>Choose a format for the full class report.</p>", exportsFor(location));
+    bindReportSharing(dialog,location);
+  });
   $$("[data-student]").forEach(control => control.addEventListener("click", async () => {
     control.disabled = true;
     try {
       const student = await api(`${root}/results/${control.dataset.student}`);
-      popup(esc(student.student_name),
+      const exportRoot = `${root}/exports/${encodeURIComponent(student.id)}`;
+      const dialog = popup(esc(student.student_name),
         `<p>${esc(student.student_id)} · Submitted ${localTime(student.submitted_at)}</p>
-        <div class="detail-grid student-report-metrics"><div><span>Score</span><strong>${markDisplay(student.score)} / ${number(test.max_marks)}</strong></div>
+        <div class="detail-grid student-report-metrics"><div><span>Score</span><strong>${number(student.score)} / ${number(test.max_marks)}</strong></div>
           <div><span>Rank</span><strong>#${student.rank} of ${students.length}</strong></div></div>
         <h3>Topic performance</h3>${topicTable(student.topics,true)}<details class="submission-responses"><summary>Submitted responses</summary>${submissionResponses(student.responses)}</details>`,
-        `${button("Close","","secondary","data-dismiss")}${exportsFor(`${root}/exports/${student.id}`)}`, "wide-modal");
+        `${button("Close","","secondary","data-dismiss")}${exportsFor(exportRoot)}`, "wide-modal");
+      bindReportSharing(dialog,exportRoot);
     } catch (error) { netFailure(error); } finally { control.disabled = false; }
   }));
 }
