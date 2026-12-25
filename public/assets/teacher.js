@@ -163,12 +163,16 @@ function testsPage(teacher, tests, mode) {
   $$("[data-tab]").find(tab => tab.dataset.tab === status)?.click();
 }
 
-function questionPreview(questions) {
+function questionPreview(questions, editable = false, openIndex = 0) {
   if (!questions.length) return "";
-  return `<div class="preview-list">${questions.map((question, index) => `<details class="preview-question" ${index === 0 ? "open" : ""}>
+  return `<div class="preview-list">${questions.map((question, index) => `<details class="preview-question" ${index === openIndex ? "open" : ""}>
     <summary><span class="question-index">${index + 1}</span><span class="preview-question-title">${esc(question.question)}</span>${icon("right")}</summary>
     <div class="preview-content"><div class="question-tags"><span>${esc(question.subject)}</span><span>${esc(question.topic)}</span></div>
-    <div class="preview-options">${["a","b","c","d"].map(letter => `<div class="preview-option ${question.correct_option === letter.toUpperCase() ? "correct" : ""}"><b>${letter.toUpperCase()}</b><span>${esc(question["option_" + letter])}</span>${question.correct_option === letter.toUpperCase() ? icon("check") : ""}</div>`).join("")}</div></div>
+    <div class="preview-options">${["a","b","c","d"].map(letter => `<div class="preview-option ${question.correct_option === letter.toUpperCase() ? "correct" : ""}"><b>${letter.toUpperCase()}</b><span>${esc(question["option_" + letter])}</span>${question.correct_option === letter.toUpperCase() ? icon("check") : ""}</div>`).join("")}</div>
+    ${editable ? `<div class="mcq-actions">
+      ${button("Edit question","pencil","secondary",`data-edit-mcq="${index}" aria-label="Edit question ${index + 1}"`)}
+      ${button("Remove","close","secondary",`data-remove-mcq="${index}" aria-label="Remove question ${index + 1}"`)}
+    </div>` : ""}</div>
   </details>`).join("")}</div>`;
 }
 
@@ -259,6 +263,41 @@ function bindCsvTools(form, upload) {
   };
 }
 
+function openMcqEditor(question, index, defaultSubject, onSave) {
+  const options = ["A","B","C","D"];
+  const dialog = popup(question ? `Edit question ${index + 1}` : `Add question ${index + 1}`, `
+    <form id="mcq-form">
+      <label class="field">Question<textarea name="question" class="csv-text" rows="3" maxlength="5000" placeholder="Type your question here" required>${esc(question?.question)}</textarea></label>
+      <fieldset class="mcq-options"><legend>Options and correct answer</legend><p>Enter four choices and select the radio button beside the correct answer.</p>
+        ${options.map(letter => `<div class="mcq-option">
+          <input type="radio" name="correct_option" value="${letter}" aria-label="Mark option ${letter} as correct" ${question?.correct_option === letter ? "checked" : ""} required>
+          <label><span>Option ${letter}</span><input name="option_${letter.toLowerCase()}" value="${esc(question?.["option_" + letter.toLowerCase()])}" maxlength="5000" required></label>
+        </div>`).join("")}
+      </fieldset>
+      <label class="field">Topic (optional)<input name="topic" value="${esc(question?.topic)}" maxlength="5000" placeholder="General"></label>
+    </form>`,
+    button("Cancel","","secondary","data-dismiss") +
+    `<button type="submit" form="mcq-form" class="btn primary">${icon(question ? "check" : "plus")}${question ? "Save question" : "Add to paper"}</button>`,
+    "wide-modal");
+  const form = $("#mcq-form",dialog);
+  form.elements.question.focus();
+  form.addEventListener("submit",event => {
+    event.preventDefault();
+    const fields = Object.fromEntries([...new FormData(form)].map(([key,value]) => [key,value.trim()]));
+    if (!fields.question || options.some(letter => !fields["option_" + letter.toLowerCase()])) {
+      setMessage($("#modal-error",dialog),"Enter a question and all four options.");
+      return;
+    }
+    const choices = options.map(letter => fields["option_" + letter.toLowerCase()].toLowerCase());
+    if (new Set(choices).size !== choices.length) {
+      setMessage($("#modal-error",dialog),"Each option must be different.");
+      return;
+    }
+    dialog.close();
+    onSave({...fields,subject:question?.subject || defaultSubject,topic:fields.topic || "General"});
+  });
+}
+
 function editor(teacher, current = null) {
   const test = current?.test;
   const draft = Boolean(test);
@@ -279,16 +318,18 @@ function editor(teacher, current = null) {
           <section class="panel form-panel"><h2>Marking scheme</h2><p>Unanswered questions receive zero marks.</p>
             <label class="field">Correct answer marks<input name="correct_marks" type="number" min="0.01" max="1000" step="0.01" value="${test?.correct_marks ?? 5}" required></label>
             <label class="field">Incorrect answer marks<input name="incorrect_marks" type="number" min="-1000" max="0" step="0.01" value="${test?.incorrect_marks ?? -1}" required></label>
-            <label class="field"><span id="max-label">Maximum marks</span><input name="max_marks" aria-labelledby="max-label" aria-describedby="max-hint" type="number" min="0.01" max="500000" step="0.01" value="${test?.max_marks ?? ""}" placeholder="Calculated after upload" required><small id="max-hint">Correct marks × number of questions. Editing either field updates the other.</small></label>
+            <label class="field"><span id="max-label">Maximum marks</span><input name="max_marks" aria-labelledby="max-label" aria-describedby="max-hint" type="number" min="0.01" max="500000" step="0.01" value="${test?.max_marks ?? ""}" placeholder="Calculated after adding questions" required><small id="max-hint">Correct marks × number of questions. Editing either field updates the other.</small></label>
           </section>
         </div>
-        <section class="panel form-panel questions-panel"><div class="panel-heading"><div><h2>Question paper</h2><p>Upload a UTF-8 CSV with up to 500 questions and a 4 MB size limit.</p></div>${link("/api/template", "CSV template", "download")}</div>
+        <section class="panel form-panel questions-panel"><div class="panel-heading"><div><h2>Question paper</h2><p>Add multiple-choice questions one at a time, or import up to 500 from a CSV.</p></div>${button("Add MCQ","plus","primary",'id="add-mcq"')}</div>
+          <details class="mcq-import"><summary>Import CSV or use AI</summary>
           <div class="ai-tools"><div><strong>Create questions with AI</strong><p>Copy a master prompt for any AI model, then import its CSV.</p></div>
-            <div>${button("AI master prompt","copy","primary",'id="ai-prompt"')}${button("Paste CSV","file","secondary",'id="paste-csv"')}</div>
+            <div>${button("AI master prompt","copy","primary",'id="ai-prompt"')}${button("Paste CSV","file","secondary",'id="paste-csv"')}${link("/api/template","CSV template","download")}</div>
           </div>
           <input type="file" id="csv" accept=".csv,text/csv" class="sr-only" aria-label="Question CSV">
           <div class="drop-zone" id="drop">${squareIcon("sky","upload")}<strong>Drag and drop your CSV here</strong><span>or</span>${button("Browse files", "", "secondary", 'id="browse"')}</div>
-          <div id="upload-state" aria-live="polite"></div><div id="question-preview"></div>
+          <div id="upload-state" aria-live="polite"></div></details>
+          <div id="mcq-status" aria-live="polite"></div><div id="question-preview"></div>
         </section>
         <div id="editor-error" aria-live="polite"></div>
         <div class="editor-actions">${link(draft ? `/teacher/tests/${test.id}` : "/teacher/tests", "Cancel")}<button class="btn primary" type="submit" id="save-draft">${icon("check")}Save draft</button></div>
@@ -298,11 +339,50 @@ function editor(teacher, current = null) {
     maximum.setCustomValidity("");
     maximum.value = questions.length && correct.value ? (Math.round(Number(correct.value) * 100) * questions.length / 100).toString() : "";
   };
-  const updatePreview = () => {
-    $("#question-preview").innerHTML = questions.length ? `<div class="preview-heading"><h3>Preview</h3><span class="badge neutral">${questions.length} valid ${questions.length === 1 ? "question" : "questions"}</span></div>${questionPreview(questions)}` : "";
+  const updatePreview = (openIndex = 0) => {
+    $("#add-mcq").disabled = uploading || saving || questions.length >= 500;
+    $("#question-preview").innerHTML = questions.length ? `<div class="preview-heading"><h3>Preview</h3><span class="badge neutral">${questions.length} valid ${questions.length === 1 ? "question" : "questions"}</span></div>${questionPreview(questions,!uploading && !saving,openIndex)}` : "";
     $("#save-draft").disabled = uploading || saving || Boolean(errors.length) || !questions.length;
   };
   updatePreview();
+  function editQuestion(index) {
+    if (saving || uploading || (index === questions.length && questions.length >= 500)) return;
+    const selectedSubject = form.elements.subject.value;
+    const subjectField = selectedSubject === "__custom" ? form.elements.custom : form.elements.subject;
+    if (!questions[index] && (!subjectField.reportValidity() || !subjectField.value.trim())) {
+      setMessage($("#mcq-status"),"Choose a test subject before adding a question.");
+      return;
+    }
+    setMessage($("#mcq-status"),"");
+    const adding = index === questions.length;
+    openMcqEditor(questions[index],index,subjectField.value.trim(),question => {
+      questions[index] = question;
+      if (errors.length) setMessage($("#upload-state"),"");
+      errors = [];
+      updateMax();
+      updatePreview(index);
+      const focusTarget = adding && questions.length < 500 ? $("#add-mcq") : $$(".preview-question summary")[index];
+      focusTarget?.focus();
+      setMessage($("#mcq-status"),`Question ${index + 1} saved to the paper.`,"success");
+    });
+  }
+  $("#add-mcq").addEventListener("click",() => editQuestion(questions.length));
+  $("#question-preview").addEventListener("click",event => {
+    const control = event.target.closest("button[data-edit-mcq],button[data-remove-mcq]");
+    if (!control || uploading || saving) return;
+    if (control.hasAttribute("data-edit-mcq")) return editQuestion(Number(control.dataset.editMcq));
+    const index = Number(control.dataset.removeMcq);
+    const dialog = popup("Remove question?",`<p>Remove question ${index + 1} from this draft paper?</p>`,
+      button("Cancel","","secondary","data-dismiss") + button("Remove question","close","primary",'id="confirm-remove-mcq"'));
+    $("#confirm-remove-mcq",dialog).addEventListener("click",() => {
+      questions.splice(index,1);
+      updateMax();
+      updatePreview(Math.min(index,questions.length - 1));
+      dialog.close();
+      $("#add-mcq").focus();
+      setMessage($("#mcq-status"),"Question removed.","info");
+    });
+  });
   correct.addEventListener("input", updateMax);
   maximum.addEventListener("input", () => {
     maximum.setCustomValidity("");
@@ -324,12 +404,12 @@ function editor(teacher, current = null) {
     $("#upload-state").innerHTML = statusTone("Validating your CSV…", "info");
     try {
       const result = await api("/api/tests/preview", {method:"POST", upload:file});
-      questions = result.questions;
       errors = result.errors;
+      if (!errors.length) questions = result.questions;
       $("#upload-state").innerHTML = errors.length
-        ? statusTone(`<strong>${esc(file.name)} needs corrections</strong><ul>${errors.map(error => `<li>${esc(error)}</li>`).join("")}</ul><span>Fix the listed rows and upload the CSV again.</span>`, "error")
+        ? statusTone(`<strong>${esc(file.name)} needs corrections</strong><ul>${errors.map(error => `<li>${esc(error)}</li>`).join("")}</ul><span>Fix the listed rows and upload the CSV again. The current paper was kept.</span>`, "error")
         : statusTone(`${icon("circleCheck")} <strong>${esc(file.name)}</strong> · ${questions.length} validated ${questions.length === 1 ? "question" : "questions"}`, "success");
-      updateMax();
+      if (!errors.length) updateMax();
     } catch (error) {
       if (error.status === 401) return netFailure(error);
       errors = [error.message];

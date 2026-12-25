@@ -473,3 +473,14 @@ dialog::backdrop{background:#15254270}
   .topbar-right{flex:none}
   .breadcrumbs>span,.breadcrumbs>svg:first-of-type{display:none}
 }
+
+.mcq-import{margin:14px 0;color:var(--muted)}
+.mcq-import>summary{cursor:pointer;font-weight:650;color:var(--blue-dark);width:fit-content}
+.mcq-options{min-width:0;margin:14px 0 0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.mcq-options legend{padding:0 5px;font-weight:700;color:var(--ink)}
+.mcq-option{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:9px;margin-top:9px}
+.mcq-option>input{margin:0 0 10px;accent-color:var(--blue);width:18px;height:18px}
+.mcq-option label{display:grid;gap:3px;color:var(--ink);font-size:12px;font-weight:650}
+.mcq-option label input{width:100%;min-width:0;padding:8px;border:1px solid var(--line-dark);border-radius:8px;color:var(--ink)}
+.mcq-option:has(:checked) label input{border-color:var(--blue);background:var(--blue-soft)}
+.mcq-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
